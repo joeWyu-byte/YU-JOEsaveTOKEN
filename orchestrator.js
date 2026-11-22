@@ -4,7 +4,7 @@ import { callLLM } from "./llm.js";
 import { runPlanningAgent } from "./agent-planning.js";
 import { runWritingAgent, runMergedWritingAgent } from "./agent-writing.js";
 import { runMergedAnalysisAgent } from "./agent-analysis.js";
-import { getGenerationSession } from './generation-session.js';
+import { getGenerationSession, notePipelineFailure } from './generation-session.js';
 import { getMvuStateSummary } from "./mvu.js";
 import { rollDice } from "./dice.js";
 import { parseTextToVariables, isApiFailure } from "./utils.js";
@@ -244,6 +244,7 @@ export class Orchestrator {
       this._mvuInitialized = true;
       return result;
     } catch (error) {
+      notePipelineFailure(error, 'main');
       const cancelled = error.message === "Pipeline cancelled" || this._shouldCancel;
       this._shouldCancel = false;
       if (cancelled) {
@@ -254,6 +255,7 @@ export class Orchestrator {
       }
       // Never generate another body because summary/checkpoint persistence failed.
       if (getGenerationSession()?.writer) throw error;
+      if (error.code === 'CHECKPOINT_UNAVAILABLE') throw error;
       if (/PROHIBITED_CONTENT|SAFETY|CONTENT_FILTER|\b(?:401|403)\b/i.test(error.message || '')) throw error;
       console.error("[NarrativeAgent] Pipeline error:", error);
       if (isApiFailure(error)) {
@@ -857,15 +859,11 @@ export class Orchestrator {
         codeToolResults: [],
       };
     } catch (fallbackErr) {
+      notePipelineFailure(fallbackErr, 'fallback');
       console.error("[NarrativeAgent] Fallback pipeline 也执行失败:", fallbackErr);
-      return {
-        narrative: "[多Agent叙事系统出错：正常流水线和fallback流水线均执行失败，请检查控制台日志和API连接。]",
-        formatted: null,
-        events: { applied: 0, rejected: 0 },
-        writingGuide: { narrative_direction: "", key_points: [], tone: "中", pacing: "中", continuity_notes: [], tool_calls: [] },
-        finalOutput: "[多Agent叙事系统出错：正常流水线和fallback流水线均执行失败，请检查控制台日志和API连接。]",
-        codeToolResults: [],
-      };
+      // Propagate the failure. A writer response may already exist; the bridge
+      // retains it and its reasoning rather than publishing an error as prose.
+      throw fallbackErr;
     }
   }
 
@@ -1204,14 +1202,20 @@ export class Orchestrator {
       return;
     }
     const prevTurnId = `turn_${String(prevTurnNum).padStart(3, "0")}`;
-    const checkpoint = this.fileManager.loadCheckpoint(prevTurnId);
+    let restoredTurnId = prevTurnId;
+    let checkpoint = this.fileManager.loadCheckpoint(prevTurnId);
     if (!checkpoint) {
-      console.warn("[NarrativeAgent] No checkpoint found for", prevTurnId, ", performing full reset");
-      this.stateManager.reset();
-      this.summaryStore.reset();
-      this._turnHistory = [];
-      try { await Mvu.replaceMvuData({ stat_data: {} }, { type: "chat" }); } catch (e) { console.warn("[NA] MVU reset failed:", e); }
-      return;
+      const previous = this.fileManager.findCheckpointAtOrBefore?.(prevTurnNum);
+      if (!previous) {
+        const error = new Error(`缺少 ${prevTurnId} 及更早有效检查点；现有记忆保持原样，本轮已停止`);
+        error.code = 'CHECKPOINT_UNAVAILABLE';
+        throw error;
+      }
+      checkpoint = previous.checkpoint;
+      restoredTurnId = previous.turnId;
+      const run = getGenerationSession();
+      if (run) run.checkpointRecovery = { requested: prevTurnId, restored: previous.turnId };
+      console.warn('[Save] Missing checkpoint; restored nearest earlier checkpoint:', previous.turnId);
     }
     this.stateManager.reset(StateManager.fromDict(checkpoint.state).state);
     this.summaryStore.reset(SummaryStore.fromDict(checkpoint.summary));
@@ -1223,7 +1227,7 @@ export class Orchestrator {
         console.warn("[NarrativeAgent] Failed to restore MVU data:", e);
       }
     }
-    console.log("[NarrativeAgent] Rolled back to checkpoint:", prevTurnId);
+    console.log("[NarrativeAgent] Rolled back to checkpoint:", restoredTurnId);
   }
 
   async rollbackToTurn(targetTurn) {

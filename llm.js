@@ -1,5 +1,5 @@
 import { getSTContext } from "./utils.js";
-import { awaitRequest, getGenerationSession, publishWriter } from './generation-session.js';
+import { awaitRequest, getGenerationSession, publishWriter, noteResponse } from './generation-session.js';
 import { getWriterResponse } from './response-adapter.js';
 
 let llmCallCount = 0;
@@ -7,7 +7,7 @@ let llmCallCount = 0;
 export async function callLLM(messages, options) {
   llmCallCount++;
   const label = (options && options.label) || `call_${llmCallCount}`;
-  const maxRetries = (options && options.retries) || 1;
+  const maxRetries = options?.retries ?? 1;
 
   let lastErr = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -17,15 +17,18 @@ export async function callLLM(messages, options) {
       const ctx = getSTContext();
       if (!ctx) throw new Error("SillyTavern context not available");
       const isWriter = label === 'writing' || label === 'merged-writing';
-      const result = await awaitRequest(() => isWriter
-        ? getWriterResponse(messages)
-        : ctx.generateRaw({ prompt: messages }), label);
-      const text = isWriter ? result.text : extractText(result);
-      if (!text || (typeof text === "string" && text.trim().length === 0)) {
-        throw new Error("[LLMClient] generateRaw \u8fd4\u56de\u7a7a\u5185\u5bb9\uff0c\u8bf7\u6c42\u53ef\u80fd\u88ab\u53d6\u6d88\u6216API\u9519\u8bef");
-      }
+      const text = await awaitRequest(async () => {
+        const result = isWriter ? await getWriterResponse(messages) : await ctx.generateRaw({ prompt: messages });
+        const value = isWriter ? result.text : extractText(result);
+        if (isWriter) noteResponse(result);
+        if (typeof value !== 'string' || !value.trim()) {
+          const error = new Error(isWriter ? '接口未返回可用正文；思考内容不能代替正文' : '接口未返回可用分析结果');
+          error.code = isWriter ? 'EMPTY_WRITER_BODY' : 'EMPTY_ANALYSIS_RESULT';
+          throw error;
+        }
+        return isWriter ? publishWriter(result) ?? value : value;
+      }, label);
       console.log(`[LLMClient] ${label} \u8fd4\u56de, \u957f\u5ea6:`, text.length);
-      if (isWriter) return publishWriter(result) ?? text;
       return text;
     } catch (err) {
       lastErr = err;
@@ -54,9 +57,10 @@ export function isAbortError(err) {
 
 export function isRetryable(err) {
   const msg = (err && err.message) || "";
+  if (/PROHIBITED_CONTENT|CONTENT_FILTER|\bSAFETY\b|EMPTY_WRITER_BODY|EMPTY_ANALYSIS_RESULT/.test(`${err?.code || ''} ${msg}`)) return false;
   if (msg.includes("fetch") || msg.includes("network") || msg.includes("ECONN")) return true;
   if (msg.includes("timeout") || msg.includes("ETIMEDOUT")) return true;
-  if (msg.includes("429") || msg.includes("rate")) return true;
+  if (msg.includes("429") || /rate[ _-]?limit|too many requests/i.test(msg)) return true;
   if (/\b5\d{2}\b/.test(msg)) return true;
   return false;
 }

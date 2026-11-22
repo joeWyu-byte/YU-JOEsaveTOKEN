@@ -24,6 +24,26 @@ export class FileManager {
     try { return JSON.parse(content); } catch { return null; }
   }
 
+  findCheckpointAtOrBefore(maxTurn) {
+    const limit = Number(String(maxTurn).replace(/^turn_/, ''));
+    if (!Number.isInteger(limit) || limit < 0) return null;
+    const prefix = `${STORAGE_PREFIX}${this.basePath}/checkpoints/`;
+    const candidates = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      const match = /^turn_(\d+)\.json$/.exec(key.slice(prefix.length));
+      if (match && Number(match[1]) <= limit) candidates.push(Number(match[1]));
+    }
+    candidates.sort((a, b) => b - a);
+    for (const number of candidates) {
+      const turnId = `turn_${String(number).padStart(3, '0')}`;
+      const checkpoint = this.loadCheckpoint(turnId);
+      if (checkpoint?.state && checkpoint?.summary) return { turnId, checkpoint };
+    }
+    return null;
+  }
+
   deleteCheckpointsFrom(fromTurnId) {
     const prefix = `${STORAGE_PREFIX}${this.basePath}/checkpoints/`;
     const fromNum = parseInt(String(fromTurnId).replace("turn_", ""), 10);

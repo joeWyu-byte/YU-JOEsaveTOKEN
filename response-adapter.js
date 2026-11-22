@@ -16,7 +16,7 @@ export async function getWriterResponse(messages, helpers = null) {
   const started = Date.now();
   if (typeof ctx?.generateRawData !== 'function') {
     // Older ST: keep the supported raw path. Never reuse relay reasoning.
-    return { text: await ctx.generateRaw({ prompt: messages }), reasoning: '', signature: null, usage: null, started, finished: Date.now() };
+    return { text: await ctx.generateRaw({ prompt: messages }), reasoning: '', signature: null, usage: null, started, finished: Date.now(), diagnostics: { metadataPath: 'legacy-raw-string', finishReason: null } };
   }
   const native = helpers ?? await nativeHelpers();
   const data = await ctx.generateRawData({ prompt: messages });
@@ -41,6 +41,11 @@ export async function getWriterResponse(messages, helpers = null) {
     text, reasoning: reasoning || '',
     signature: native.extractReasoningSignatureFromData?.(data) ?? null,
     usage: data?.usage ?? data?.usageMetadata ?? null,
+    diagnostics: {
+      metadataPath: 'native-raw-data',
+      finishReason: data?.choices?.[0]?.finish_reason ?? data?.candidates?.[0]?.finishReason ?? null,
+      thoughtParts: data?.responseContent?.parts?.filter(p => p.thought).length ?? null,
+    },
     started, finished: Date.now(),
   };
 }

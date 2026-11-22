@@ -143,6 +143,12 @@ export function buildNativeWritingMessages(writing) {
   run.promptAudit = {
     nativeMessages: snapshot.nodes.length, writerMessages: messages.length,
     removedHistoryMessages: snapshot.nodes.filter(n => n.path.includes('chatHistory') && discard.has(n.sourceIndex)).length,
+    summaryEntries: store.getEntryCount(),
+    summarizedTurnNumbers: [...summarized],
+    recentTurnNumbers: [...recentNumbers],
+    historyNodes: snapshot.nodes.filter(n => n.path.includes('chatHistory')).length,
+    matchedHistoryNodes: snapshot.nodes.filter(n => n.path.includes('chatHistory') && n.sourceIndex != null).length,
+    eligibleOldHistoryIndices: discard.size,
   };
   return messages;
 }

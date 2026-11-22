@@ -2,8 +2,8 @@
   "display_name": "Save",
   "id": "save-original-minimal",
   "api": 2,
-  "version": "0.5.0",
-  "description": "原版请求流程：隐藏末尾三项，不读世界书，不额外注入角色卡，独立启用开关。",
+  "version": "0.5.1",
+  "description": "保留已生成正文与实际思考；摘要/备用流程失败不覆盖回复；保留最近20次诊断记录。",
   "author": "Lol1p0p；按 Yu 的需求定制",
   "tags": [
     "agent",
