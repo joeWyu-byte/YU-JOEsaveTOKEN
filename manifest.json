@@ -1,15 +1,11 @@
 {
-  "display_name": "Save",
-  "id": "save-original-minimal",
+  "display_name": "Save 6.0",
+  "id": "save-native-v6",
   "api": 2,
-  "version": "0.5.1",
-  "description": "保留已生成正文与实际思考；摘要/备用流程失败不覆盖回复；保留最近20次诊断记录。",
-  "author": "Lol1p0p；按 Yu 的需求定制",
-  "tags": [
-    "agent",
-    "narrative",
-    "pipeline"
-  ],
+  "version": "6.0.0",
+  "description": "原生单次回复，按需整理有长度上限的记忆，记录实际请求与已知用量。",
+  "author": "Yu 定制；原项目 Lol1p0p",
+  "tags": ["chat", "memory", "token"],
   "js": "index.js",
   "css": "style.css"
 }
