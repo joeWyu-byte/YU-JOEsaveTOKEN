@@ -1,13 +1,12 @@
-import { clone, fingerprint, prefixHash } from './core.js';
+import { clone, fingerprint, prefixHash } from './core.js?save=6.0.1';
 export const MEMORY_SYSTEM = '[Save6_MEMORY] 只把提供的对话资料整理为简短事实备忘录，不续写对话。优先保留明确的角色关系、重要约定、未完成事项与当前场景。不新增事实，不根据昵称推断血缘。仅输出备忘录纯文本，尽量180字以内。';
 export function validMemory(memory, ctx) {
   return memory?.schema === 1 && typeof memory.summary === 'string' && memory.summary.trim()
-    && Number.isInteger(memory.through) && memory.through >= 0 && memory.through < ctx.chat.length
+    && Array.isArray(ctx?.chat) && Number.isInteger(memory.through) && memory.through >= 0 && memory.through < ctx.chat.length
     && memory.prefixHash === prefixHash(ctx.chat, memory.through);
 }
 export async function compactPrompt(original, snapshot, memory, ctx, config, counter) {
-  const before = await counter.messages(original);
-  const audit = { originalTokensEstimate: before, sentTokensEstimate: before, savedInputTokensEstimate: 0,
+  const audit = { originalTokensEstimate: null, sentTokensEstimate: null, savedInputTokensEstimate: 0,
     countSource: 'sillytavern-tokenizer-estimate-not-provider-bill', removedHistoryMessages: 0, usedMemory: false, reason: '没有可用的有界记忆' };
   if (!snapshot || !validMemory(memory, ctx)) return { messages: original, audit };
   // Other extensions may edit the prompt after native assembly. Only rebuild
@@ -23,6 +22,8 @@ export async function compactPrompt(original, snapshot, memory, ctx, config, cou
     return JSON.stringify(out);
   };
   if (coalesce(original) !== coalesce(snapshot.nodes.map(n => n.message))) return { messages: original, audit: { ...audit, reason: '原生提示被其他设置或扩展改动，保留原样' } };
+  const before = await counter.messages(original);
+  audit.originalTokensEstimate = before; audit.sentTokensEstimate = before;
   const summaryTokens = await counter.text(memory.summary);
   if (summaryTokens > config.memoryMaxTokens) { audit.reason = '记忆超过长度上限，使用原生提示'; return { messages: original, audit }; }
   const history = snapshot.nodes.filter(n => n.path.includes('chatHistory'));

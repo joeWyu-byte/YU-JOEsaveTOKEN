@@ -1,4 +1,4 @@
-import { clone, context, chatKey, plainBody, marker } from './core.js';
+import { clone, context, chatKey, plainBody, marker } from './core.js?save=6.0.1';
 
 function messageOf(item) {
   return { role: item.role, content: clone(item.content), ...(item.name ? { name: item.name } : {}),

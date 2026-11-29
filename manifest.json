@@ -1,11 +1,11 @@
 {
-  "display_name": "Save 6.0",
+  "display_name": "Save 6.0.1 发送修复版",
   "id": "save-native-v6",
   "api": 2,
-  "version": "6.0.0",
-  "description": "原生单次回复，按需整理有长度上限的记忆，记录实际请求与已知用量。",
+  "version": "6.0.1",
+  "description": "修复屏蔽世界书的递归扫描循环；默认只开主开关，辅助故障时放行原生发送，记录实际请求。",
   "author": "Yu 定制；原项目 Lol1p0p",
   "tags": ["chat", "memory", "token"],
-  "js": "index.js",
+  "js": "index.js?save=6.0.1",
   "css": "style.css"
 }

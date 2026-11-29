@@ -1,4 +1,4 @@
-import { hash, errorInfo } from './core.js';
+import { hash, errorInfo } from './core.js?save=6.0.1';
 const number = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 export const payloadKey = data => Array.isArray(data?.messages) ? hash(JSON.stringify(data.messages)) : null;
 export function usageOf(data) {
@@ -26,7 +26,7 @@ export function usageOf(data) {
 function observePacket(data, ticket) {
   const entry = ticket.entry;
   const usage = usageOf(data); if (usage) entry.usage = usage;
-  if (data?.error) { entry.status = 'error'; entry.error = errorInfo(typeof data.error === 'object' ? data.error : null, entry.httpStatus); }
+  if (data?.error) { entry.status = 'error'; entry.error = errorInfo(typeof data.error === 'object' || typeof data.error === 'string' ? data.error : null, entry.httpStatus); }
   const blocked = data?.promptFeedback?.blockReason;
   if (blocked) { entry.blockReason = blocked; entry.status = 'error'; entry.error = errorInfo(`接口拦截：${blocked}`, entry.httpStatus); }
   const finish = data?.choices?.[0]?.finish_reason ?? data?.candidates?.[0]?.finishReason;
@@ -51,6 +51,9 @@ export class Transport {
     const ticket = { entry, stream: !!data.stream, ...options }; this.tickets.set(key, ticket);
     if (this.tickets.size > 8) this.tickets.delete(this.tickets.keys().next().value);
     entry.model = String(data.model ?? 'unknown'); entry.source = String(data.chat_completion_source ?? 'unknown');
+    entry.requestShape = { stream: !!data.stream, maxTokens: data.max_tokens ?? null, n: data.n ?? 1,
+      reasoningEffort: data.reasoning_effort ?? null, includeReasoning: data.include_reasoning ?? null,
+      messageCount: data.messages.length, toolCount: Array.isArray(data.tools) ? data.tools.length : 0 };
     return ticket;
   }
   install() {
@@ -64,20 +67,21 @@ export class Transport {
         try { const data = JSON.parse(args[1].body); const key = payloadKey(data); ticket = self.tickets.get(key); if (ticket) self.tickets.delete(key); } catch { /* not ours */ }
       }
       if (!ticket) {
-        try { const response = await original.apply(globalThis, args); if (isSave) self.onSave?.({ ok: response.ok, status: response.status }); return response; }
-        catch (error) { if (isSave) self.onSave?.({ ok: false, status: 'network' }); throw error; }
+        try { const response = await original.apply(globalThis, args); if (isSave) { try { self.onSave?.({ ok: response.ok, status: response.status }); } catch {} } return response; }
+        catch (error) { if (isSave) { try { self.onSave?.({ ok: false, status: 'network' }); } catch {} } throw error; }
       }
       const joined = combineSignals([args[1]?.signal, ticket.signal]);
       const entry = ticket.entry; entry.started = Date.now(); entry.status = 'pending'; entry.actualFetches = (entry.actualFetches || 0) + 1;
       try {
-        joined.signal?.throwIfAborted();
+        if (joined.signal?.aborted) throw joined.signal.reason || new DOMException('已停止请求', 'AbortError');
         const response = await original.apply(globalThis, [args[0], { ...args[1], ...(joined.signal ? { signal: joined.signal } : {}) }]);
         entry.httpStatus = response.status;
         if (!response.ok) { entry.status = 'error'; entry.error = errorInfo(null, response.status); }
-        ticket.probe = self.inspect(response.clone(), ticket, joined.signal).catch(error => {
+        try { ticket.probe = self.inspect(response.clone(), ticket, joined.signal).catch(error => {
           if (entry.status !== 'error') entry.status = joined.signal?.aborted ? 'stopped' : 'unknown';
           entry.observationError = errorInfo(error);
-        }).finally(() => { joined.clear(); entry.elapsedMs = Date.now() - entry.started; ticket.onChange?.(); });
+        }).finally(() => { joined.clear(); entry.elapsedMs = Date.now() - entry.started; try { ticket.onChange?.(); } catch {} }); }
+        catch (error) { joined.clear(); entry.status = response.ok ? 'unobserved' : 'error'; entry.observationError = errorInfo(error); }
         return response;
       } catch (error) {
         joined.clear(); entry.status = joined.signal?.aborted ? 'stopped' : 'error'; entry.error = errorInfo(error);
@@ -101,7 +105,9 @@ export class Transport {
         if (pending) line(pending);
       } finally { reader.releaseLock(); }
     } else {
-      try { observePacket(await response.json(), ticket); } catch { /* preserve original native response */ }
+      const raw = await response.text();
+      try { observePacket(JSON.parse(raw), ticket); }
+      catch { if (!response.ok && raw.trim()) ticket.entry.error = errorInfo(raw, response.status); }
     }
     const e = ticket.entry;
     if (e.status === 'pending') e.status = signal?.aborted ? 'stopped' : 'complete';

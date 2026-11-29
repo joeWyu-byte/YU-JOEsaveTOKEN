@@ -1,10 +1,16 @@
-export const VERSION = '6.0.0';
+export const VERSION = '6.0.1';
 export const CONFIG_KEY = 'save-native-v6';
-export const DEFAULTS = Object.freeze({ enabled: true, autoMemory: true, keepRecentMessages: 6,
+export const DEFAULTS = Object.freeze({ enabled: true, autoMemory: false, keepRecentMessages: 6,
   memoryMaxTokens: 320, refreshAfterReplies: 12, minInputSavings: 256,
   minSourceTokens: 1536, maxSourceTokens: 6000, summaryOutputLimit: 512,
-  paybackTurns: 3, outputCostWeight: 10, disableWorldInfo: true });
+  paybackTurns: 3, outputCostWeight: 10, disableWorldInfo: false });
 export const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+export function localStorageIfAvailable() { try { return globalThis.localStorage; } catch { return null; } }
+export async function withDeadline(operation, timeoutMs, message = '辅助检查超时，使用原生提示') {
+  let timer;
+  try { return await Promise.race([Promise.resolve().then(operation), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), timeoutMs); })]); }
+  finally { clearTimeout(timer); }
+}
 export const context = () => globalThis.SillyTavern?.getContext?.() ?? globalThis.window?.SillyTavern?.getContext?.();
 export const marker = text => typeof text === 'string' && ['__NA_PLACEHOLDER__','NA_PLACEHOLDER'].includes(text.trim());
 export function hash(text) {
@@ -29,6 +35,10 @@ export function fingerprint(message) { return hash(JSON.stringify([message?.is_u
 export function configFor(ctx) {
   const saved = ctx?.extensionSettings?.[CONFIG_KEY] ?? {};
   const c = { ...DEFAULTS, ...saved };
+  // Migrate once to the exact profile the user confirmed can send messages.
+  // This is not a claim that either optional feature's HTTP 500 is diagnosed.
+  if (saved.profileVersion !== VERSION) { c.autoMemory = false; c.disableWorldInfo = false; }
+  c.profileVersion = VERSION;
   const bounded = (key, min, max) => { c[key] = Math.max(min, Math.min(max, Math.floor(Number(c[key]) || DEFAULTS[key]))); };
   bounded('keepRecentMessages', 4, 24); bounded('memoryMaxTokens', 128, 768); bounded('refreshAfterReplies', 8, 60);
   for (const k of ['enabled','autoMemory','disableWorldInfo']) c[k] = c[k] !== false;
@@ -43,9 +53,9 @@ export function errorInfo(error, status = null) {
   return { name: error?.name ?? 'Error', message, ...(status ? { httpStatus: status } : {}) };
 }
 export class Journal {
-  constructor(storage = globalThis.localStorage) {
+  constructor(storage = localStorageIfAvailable()) {
     this.storage = storage; this.records = [];
-    try { this.records = JSON.parse(storage?.getItem('save-v6:runs') || '[]').slice(-20); } catch { /* optional diagnostics */ }
+    try { const saved = JSON.parse(storage?.getItem('save-v6:runs') || '[]'); this.records = Array.isArray(saved) ? saved.filter(r => r && typeof r === 'object' && Array.isArray(r.requests)).slice(-20) : []; } catch { /* optional diagnostics */ }
   }
   create(type, key) {
     const r = { pluginVersion: VERSION, runId: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
@@ -57,18 +67,18 @@ export class Journal {
   export() { return clone({ pluginVersion: VERSION, exportedAt: new Date().toISOString(), runs: this.records }); }
 }
 export class MemoryStore {
-  constructor(storage = globalThis.localStorage) { this.storage = storage; this.ram = new Map(); }
+  constructor(storage = localStorageIfAvailable()) { this.storage = storage; this.ram = new Map(); }
   get(key) {
     if (!key) return null;
     if (this.ram.has(key)) return this.ram.get(key);
-    try { const v = JSON.parse(this.storage?.getItem(`save-v6:memory:${key}`) || 'null'); this.ram.set(key, v); return v; } catch { return null; }
+    try { const v = JSON.parse(this.storage?.getItem(`save-v6.0.1:memory:${key}`) || 'null'); this.ram.set(key, v); return v; } catch { return null; }
   }
   set(key, value) {
     if (!key) return false;
     this.ram.set(key, clone(value));
-    try { this.storage?.setItem(`save-v6:memory:${key}`, JSON.stringify(value)); return true; } catch { return false; }
+    try { this.storage?.setItem(`save-v6.0.1:memory:${key}`, JSON.stringify(value)); return true; } catch { return false; }
   }
-  clear(key) { this.ram.delete(key); try { this.storage?.removeItem(`save-v6:memory:${key}`); } catch {} }
+  clear(key) { this.ram.delete(key); try { this.storage?.removeItem(`save-v6.0.1:memory:${key}`); } catch {} }
 }
 export function makeCounter(ctx) {
   const cache = new Map();
